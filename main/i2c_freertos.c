@@ -5,11 +5,34 @@
 #define I2C_MASTER_SDA 21
 #define I2C_MASTER_SCL 22
 
+typedef struct {
+    uint8_t column;
+    uint8_t page;
+    uint8_t bit_offset;
+} Pixel_t;
+
 void send_commands(uint8_t *commands, i2c_master_dev_handle_t dh, size_t len) {
     uint8_t buf[len + 1];
     buf[0] = 0x00;
     memcpy(&buf[1], commands, len);
     i2c_master_transmit(dh, buf, sizeof(buf), -1);
+}
+
+void send_data(uint8_t *data, i2c_master_dev_handle_t dh, size_t len) {
+    uint8_t buf[len + 1];
+    buf[0] = 0x40;
+    memcpy(&buf[1], data, len);
+    i2c_master_transmit(dh, buf, sizeof(buf), -1);
+}
+
+Pixel_t CalculatePixelLocation(uint8_t x, uint8_t y) {
+    Pixel_t pixel;
+
+    pixel.column     = x;
+    pixel.page       = y / 8;
+    pixel.bit_offset = y % 8;
+
+    return pixel;
 }
 
 void app_main(void)
@@ -62,8 +85,51 @@ void app_main(void)
         0xA6, // Normal display
         0xAF, // Display ON
         0x2E, // Deactivate scroll (Prevent ram corruption)
-        0xA5  // Entire display on pause ram (for testing)
     };
 
+    uint8_t page_and_col_to_zero[] = {
+        0x21,
+        0x00,
+        0x7F,
+
+        0x22,
+        0x00,
+        0x07
+    };
+
+    uint8_t framebuffer[1024];
+    memset(framebuffer, 0, sizeof(framebuffer));
+
     send_commands(commands, device_handle, sizeof(commands) / sizeof(uint8_t));
+    send_commands(page_and_col_to_zero, device_handle, sizeof(page_and_col_to_zero) / sizeof(uint8_t));
+    // initial clear
+    send_data(framebuffer, device_handle, sizeof(framebuffer) / sizeof(uint8_t));
+
+    uint8_t x = 0;
+    uint8_t y = 0;
+    uint8_t speed = 2;
+    Pixel_t last_pixel = CalculatePixelLocation(0, 0);
+
+    while (1) {
+        Pixel_t pixel = CalculatePixelLocation(x, y);
+
+        uint16_t index = pixel.page * 128 + pixel.column;
+        uint16_t last_index = last_pixel.page * 128 + last_pixel.column;
+
+        // clear last pixel
+        framebuffer[last_index] &= ~(1 << last_pixel.bit_offset);
+        // set new pixel
+        framebuffer[index] |= 1 << pixel.bit_offset;
+
+        send_data(framebuffer, device_handle, sizeof(framebuffer) / sizeof(uint8_t));
+
+        last_pixel = CalculatePixelLocation(x, y);
+
+        if (x + speed < 127) {
+            x += speed;
+        } else {
+            x = 0;
+            y += 1;
+        }
+    }
 }
